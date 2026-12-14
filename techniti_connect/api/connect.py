@@ -2,6 +2,7 @@
 
 import datetime
 import json
+import re
 
 import frappe
 from frappe import _
@@ -39,6 +40,7 @@ def boot():
 def _counts():
 	return {
 		"approvals": frappe.db.count("Group Post", {"status": "Proposed"}),
+		"queued": frappe.db.count("Group Post", {"status": "Approved", "post_date": [">=", nowdate()]}),
 		"unanswered": len(_unanswered_phones()),
 	}
 
@@ -57,7 +59,7 @@ def home():
 		row["types"].append(p.content_type)
 		row["statuses"].append(p.status)
 	for row in week.values():
-		row["time"] = str(frappe.db.get_value("WhatsApp Group", row["group"], "post_time") or "")[:5]
+		row["time"] = _hhmm(frappe.db.get_value("WhatsApp Group", row["group"], "post_time"))
 		row["summary"] = _summary(row["statuses"])
 	checks = frappe.get_all("Share Check", filters={"source_date": [">=", today - datetime.timedelta(days=7)]},
 							fields=["name", "rule", "source_date", "share_date", "status", "shared_on", "shared_on_time"],
@@ -69,6 +71,14 @@ def home():
 		"recent": _recent_inbound(8),
 		"group_count": frappe.db.count("WhatsApp Group", {"enabled": 1}),
 	}
+
+
+def _hhmm(t):
+	"""Time field value (timedelta or "8:00:00") as "08:00"."""
+	if not t:
+		return ""
+	h, m = str(t).split(":")[:2]
+	return f"{int(h):02d}:{m}"
 
 
 def _summary(statuses):
@@ -101,7 +111,7 @@ def approvals(status="Proposed"):
 		key = (p.whatsapp_group, str(p.post_date))
 		if key not in batches:
 			g = frappe.get_cached_doc("WhatsApp Group", p.whatsapp_group)
-			batches[key] = {"group": g.name, "date": str(p.post_date), "time": str(g.post_time or "")[:5],
+			batches[key] = {"group": g.name, "date": str(p.post_date), "time": _hhmm(g.post_time),
 							"approver": g.approver_name, "admin": g.admin_name, "posts": [],
 							"direct": g.posting_method == "Post Directly", "target": g.group_chat_name or g.group_chat_id}
 		batches[key]["posts"].append({**p, "post_date": str(p.post_date), "content_doc": contents.get(p.content)})
@@ -166,6 +176,39 @@ def _post(name):
 def plan_now(group):
 	_guard(manager=True)
 	return group_logic.plan_now(group)
+
+
+# --------------------------------------------------------------------------- queue
+
+@frappe.whitelist()
+def queue(group):
+	"""A group's posts from a week ago onwards, and the first free date for new ones."""
+	_guard()
+	doc = frappe.get_doc("WhatsApp Group", group)
+	posts = frappe.get_all("Group Post", filters={"whatsapp_group": group, "post_date": [">=", add_days(nowdate(), -7)],
+						   "status": ["!=", "Skipped"]}, order_by="post_date asc, name asc", limit_page_length=500,
+						   fields=["name", "post_date", "content_type", "content", "caption", "status", "error", "posted_on"])
+	contents = _contents([p.content for p in posts if p.content])
+	return {
+		"group": {"name": doc.name, "post_time": _hhmm(doc.post_time or "08:00:00"), "posting_method": doc.posting_method,
+				  "target": doc.group_chat_name or doc.group_chat_id, "admin_name": doc.admin_name, "weekly": bool(doc.slots)},
+		"next_free": str(group_logic.free_dates(doc, 1)[0]),
+		"posts": [{**p, "post_date": str(p.post_date), "content_doc": contents.get(p.content)} for p in posts],
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def queue_add(group, items, start_date=None, post_time=None):
+	"""Bulk add. items: [{file | link, caption, title}] in posting order. Adding them approves them."""
+	_guard()
+	if not frappe.has_permission("Group Post", "create"):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	items = json.loads(items) if isinstance(items, str) else items
+	if len(items) > 100:
+		frappe.throw(_("Add up to 100 posts at a time"))
+	if post_time and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", post_time):
+		frappe.throw(_("Post time must look like 08:00"))
+	return group_logic.add_to_queue(group, items, start=start_date, post_time=post_time)
 
 
 # --------------------------------------------------------------------------- library
@@ -247,9 +290,13 @@ def groups():
 							order_by="name asc"):
 		doc = frappe.get_cached_doc("WhatsApp Group", g.name)
 		g["slots"] = [{"type": s.content_type, "qty": s.qty} for s in doc.slots]
-		g["post_time"] = str(g.post_time or "")[:5]
+		g["post_time"] = _hhmm(g.post_time)
 		g["next_date"] = str(group_logic.next_post_date(doc)) if g.post_weekday else None
 		g["unused"] = {s.content_type: _unused_count(doc, s.content_type) for s in doc.slots}
+		queued = frappe.get_all("Group Post", filters={"whatsapp_group": g.name, "status": "Approved",
+								"post_date": [">=", nowdate()]}, pluck="post_date", order_by="post_date asc")
+		g["queue_count"] = len(queued)
+		g["queue_until"] = str(queued[-1]) if queued else None
 		g["admin_phone"] = _mask(g.admin_phone)
 		g["approver_phone"] = _mask(g.approver_phone)
 		out.append(g)
@@ -257,8 +304,8 @@ def groups():
 							"escalate_time", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"])
 	for r in rules:
 		r["days"] = [d.title()[:3] for d in share_check.DAY_FIELDS if r.get(d)]
-		r["forward_time"] = str(r.forward_time or "")[:5]
-		r["escalate_time"] = str(r.escalate_time or "")[:5]
+		r["forward_time"] = _hhmm(r.forward_time)
+		r["escalate_time"] = _hhmm(r.escalate_time)
 		r["checks"] = frappe.get_all("Share Check", filters={"rule": r.name}, order_by="source_date desc", limit=12,
 									 fields=["name", "source_date", "share_date", "status", "received_on", "sent_to_admin_on",
 											 "shared_on", "shared_on_time"])

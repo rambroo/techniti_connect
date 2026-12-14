@@ -55,12 +55,14 @@ class GroupContent(Document):
 		if self.file_hash:
 			dup = frappe.db.get_value("Group Content", {**others, "file_hash": self.file_hash})
 			if dup:
+				self.flags.duplicate_of = dup  # bulk add posts the existing item instead
 				frappe.throw(_("This exact file is already in the library: {0}").format(dup))
 		if self.normalized_link:
 			dup = frappe.db.get_value("Group Content", {**others, "normalized_link": self.normalized_link})
 			if dup:
+				self.flags.duplicate_of = dup
 				frappe.throw(_("This link is already in the library: {0}").format(dup))
-		if self.image_hash:
+		if self.image_hash and not self.flags.allow_similar:
 			for row in frappe.get_all("Group Content", filters={**others, "image_hash": ["is", "set"]},
 									  fields=["name", "image_hash"]):
 				if hamming(self.image_hash, row.image_hash) <= SIMILAR_BITS:

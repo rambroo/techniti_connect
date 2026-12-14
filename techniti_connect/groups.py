@@ -1,4 +1,5 @@
-"""Weekly WhatsApp group posts: plan -> approve -> post -> Posted.
+"""WhatsApp group posts. Queue: bulk-added items go out one a day, already approved.
+Weekly (older groups with a weekly mix): plan -> approve -> post -> Posted.
 
 WhatsApp's official API cannot post into an existing group. Each group either has the approved post
 delivered to its admin's WhatsApp ready to forward, with a "Posted" button to confirm (Forward via Admin),
@@ -43,6 +44,8 @@ def plan_upcoming():
 
 
 def plan_group(group, post_date=None, force=False):
+	if not group.slots:
+		return []  # a group without a weekly mix posts only what is in its queue
 	post_date = getdate(post_date) if post_date else next_post_date(group)
 	if not force and (post_date - getdate(nowdate())).days > (group.plan_days_before or 0):
 		return []
@@ -366,7 +369,8 @@ def _direct_item(post):
 
 
 def _off_schedule(group, post_date):
-	return bool(group.post_weekday) and getdate(post_date).weekday() != WEEKDAYS.index(group.post_weekday)
+	"""Only weekly groups have a post day; queued posts go out on whatever date they were given."""
+	return bool(group.slots) and bool(group.post_weekday) and getdate(post_date).weekday() != WEEKDAYS.index(group.post_weekday)
 
 
 def cancel_off_schedule(group):
@@ -421,6 +425,112 @@ def plan_now(group_name, post_date=None):
 	if not frappe.has_permission("WhatsApp Group", "write"):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	return plan_group(frappe.get_doc("WhatsApp Group", group_name), post_date=post_date, force=True)
+
+
+# --------------------------------------------------------------------------- queue (bulk add)
+
+QUEUED_STATUSES = ("Approved", "Sent to Admin", "Posted")
+LINK_REEL_HINTS = ("/shorts/", "/reel", "instagram.com")
+
+
+def queue_start(group):
+	"""Today if today's post time is still ahead, otherwise tomorrow."""
+	today = getdate(nowdate())
+	return today if post_datetime(group, today) > now_datetime() else today + datetime.timedelta(days=1)
+
+
+def free_dates(group, count, start=None):
+	"""The next `count` dates from `start` that have nothing queued or posted yet: one post a day."""
+	day = queue_start(group)
+	if start and getdate(start) > day:
+		day = getdate(start)
+	taken = {str(d) for d in frappe.get_all("Group Post", pluck="post_date", filters={
+		"whatsapp_group": group.name, "status": ["in", QUEUED_STATUSES], "post_date": [">=", day]})}
+	out = []
+	while len(out) < count:
+		if str(day) not in taken:
+			out.append(day)
+		day += datetime.timedelta(days=1)
+	return out
+
+
+def add_to_queue(group_name, items, start=None, post_time=None):
+	"""Bulk add: every item becomes a library item plus an approved post, one a day from `start`.
+	Adding it is the approval. If any item is refused, nothing is saved and every problem is listed."""
+	group = frappe.get_doc("WhatsApp Group", group_name)
+	if not items:
+		frappe.throw(_("Add at least one photo, video or link"))
+	if post_time:
+		group.post_time = post_time
+	dates = free_dates(group, len(items), start)
+	frappe.db.savepoint("tc_queue")
+	errors = []
+	for i, (item, day) in enumerate(zip(items, dates)):
+		try:
+			content = _queue_content(group, item)
+			frappe.get_doc({
+				"doctype": "Group Post", "whatsapp_group": group.name, "post_date": day,
+				"content_type": content.content_type, "content": content.name,
+				"caption": (item.get("caption") or "").strip()[:1024] or None,
+				"status": "Approved", "approved_by": frappe.session.user, "approved_on": now_datetime(),
+			}).insert(ignore_permissions=True)
+		except frappe.ValidationError as e:
+			errors.append({"row": i, "error": frappe.utils.strip_html(str(e))})
+	frappe.clear_messages()
+	if errors:
+		frappe.db.rollback(save_point="tc_queue")
+		return {"errors": errors}
+	_to_queue_mode(group)
+	return {"created": len(dates), "first": str(dates[0]), "last": str(dates[-1])}
+
+
+def _queue_content(group, item):
+	file, link = (item.get("file") or "").strip(), (item.get("link") or "").strip()
+	if file:
+		from techniti_connect.techniti_connect.doctype.group_content.group_content import IMAGE_EXT, VIDEO_EXT
+
+		ext = file.lower().split("?")[0]
+		if ext.endswith(IMAGE_EXT):
+			ctype = "Photo"
+		elif ext.endswith(VIDEO_EXT):
+			ctype = "Video"
+		else:
+			frappe.throw(_("Only JPG, PNG or WEBP photos and MP4 videos can be posted"))
+	elif link:
+		ctype = "Reel" if any(h in link.lower() for h in LINK_REEL_HINTS) else "Video"
+	else:
+		frappe.throw(_("Attach a file or paste a link"))
+	doc = frappe.get_doc({
+		"doctype": "Group Content", "title": (item.get("title") or file.rsplit("/", 1)[-1] or link)[:140],
+		"content_type": ctype, "file": file or None, "link": None if file else link,
+		"caption": (item.get("caption") or "").strip() or None, "status": "Active",
+		"groups": [{"whatsapp_group": group.name}],
+	})
+	doc.flags.allow_similar = True  # a person picked these; only exact copies are matched
+	try:
+		doc.insert(ignore_permissions=True)
+	except frappe.ValidationError:
+		dup = doc.flags.get("duplicate_of")
+		if not dup:
+			raise
+		# the same file or link is already in the library: post that item again
+		frappe.clear_messages()
+		doc = frappe.get_doc("Group Content", dup)
+		if doc.status != "Active":
+			doc.db_set("status", "Active")
+	return doc
+
+
+def _to_queue_mode(group):
+	"""A group that takes a queue stops its weekly plan; weekly posts still waiting for approval are skipped."""
+	if group.slots:
+		for name in frappe.get_all("Group Post", pluck="name", filters={
+				"whatsapp_group": group.name, "status": "Proposed", "post_date": [">=", nowdate()]}):
+			frappe.db.set_value("Group Post", name, {"status": "Skipped", "error": "Group now posts from its queue"})
+	group.slots = []
+	group.auto_content = 0
+	group.flags.ignore_mandatory = True
+	group.save(ignore_permissions=True)
 
 
 # --------------------------------------------------------------------------- WhatsApp buttons
