@@ -11,9 +11,9 @@
 		<div v-if="loading" class="row"><div class="spinner"></div></div>
 		<template v-else>
 			<section class="grid grid-4" aria-label="At a glance">
-				<router-link to="/approvals" class="card card-pad stat">
-					<span class="small muted">Waiting for approval</span><span class="num">{{ d.counts.approvals }}</span>
-					<span class="small" :style="{ color: d.counts.approvals ? 'var(--amber)' : 'var(--muted)' }">{{ nextLabel }}</span>
+				<router-link to="/queue" class="card card-pad stat">
+					<span class="small muted">Queued posts</span><span class="num">{{ d.counts.queued || 0 }}</span>
+					<span class="small" :style="{ color: d.counts.queued ? 'var(--muted)' : 'var(--amber)' }">{{ d.counts.queued ? "Open the queue" : "Queue is empty: add posts" }}</span>
 				</router-link>
 				<div class="card card-pad stat">
 					<span class="small muted">Posts in the next two weeks</span><span class="num">{{ postedOf }}</span>
@@ -31,8 +31,8 @@
 
 			<div class="row" style="align-items: flex-start; gap: 20px">
 				<section class="card card-pad" style="flex: 3 1 480px; min-width: 0">
-					<div class="row" style="justify-content: space-between; margin-bottom: 6px"><h2>Upcoming posts</h2><router-link to="/groups" class="small">All groups</router-link></div>
-					<p v-if="!d.week.length" class="small muted" style="padding: 10px 0">Nothing planned yet. Posts are proposed a couple of days before each group's post day.</p>
+					<div class="row" style="justify-content: space-between; margin-bottom: 6px"><h2>Upcoming posts</h2><router-link to="/queue" class="small">Open queue</router-link></div>
+					<p v-if="!d.week.length" class="small muted" style="padding: 10px 0">Nothing queued yet. Add a month of posts on the Queue page.</p>
 					<div v-for="w in d.week" :key="w.group + w.date" class="line">
 						<div style="display: flex; flex-direction: column"><b class="small">{{ fmtDate(w.date) }}</b><span class="xs muted">{{ w.time }}</span></div>
 						<div style="display: flex; flex-direction: column; min-width: 0"><span style="font-weight: 600">{{ w.group }}</span><span class="small muted">{{ w.types.join(" · ") }}</span></div>
@@ -63,10 +63,6 @@ const hour = new Date().getHours();
 const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 const firstName = computed(() => (store.boot?.user?.full_name || "").split(" ")[0]);
 const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
-const nextLabel = computed(() => {
-	const w = d.value.week.find((x) => x.summary.includes("approve"));
-	return w ? `${w.group} · ${fmtDate(w.date)} ${w.time}` : "All caught up";
-});
 const postedOf = computed(() => {
 	const all = d.value.week.length;
 	return `${d.value.week.filter((w) => w.summary === "Posted").length} of ${all}`;

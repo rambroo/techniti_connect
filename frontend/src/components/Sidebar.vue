@@ -13,16 +13,17 @@
 			<router-link to="/" class="link" exact-active-class="on">
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" /></svg>Home
 			</router-link>
-			<router-link to="/approvals" class="link" active-class="on">
+			<router-link to="/queue" class="link" active-class="on">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" /></svg>Queue
+				<span v-if="counts.queued" class="badge">{{ counts.queued }}</span>
+			</router-link>
+			<router-link v-if="counts.approvals" to="/approvals" class="link" active-class="on">
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5" /></svg>Approvals
-				<span v-if="counts.approvals" class="badge">{{ counts.approvals }}</span>
+				<span class="badge">{{ counts.approvals }}</span>
 			</router-link>
 			<router-link to="/inbox" class="link" active-class="on">
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-5.1A8 8 0 1 1 21 12z" /></svg>Inbox
 				<span v-if="counts.unanswered" class="badge">{{ counts.unanswered }}</span>
-			</router-link>
-			<router-link to="/library" class="link" active-class="on">
-				<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg>Library
 			</router-link>
 			<router-link to="/groups" class="link" active-class="on">
 				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0 1 12 0" /><circle cx="17" cy="9" r="2.5" /><path d="M15.5 14.5A5 5 0 0 1 21 20" /></svg>Groups &amp; Share Checks

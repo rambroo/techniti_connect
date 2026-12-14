@@ -3,7 +3,9 @@
 WhatsApp for TechNiti (We Can We Will Foundation), built on Frappe v15 and the Sparklebot
 WhatsApp Cloud API account.
 
-- **Weekly group posts**: a content library, never-repeat picks, approval on WhatsApp
+- **Queue**: drop a month of photos, videos and links at once in /connect → Queue. They go out one a
+  day at the group's time, in that order. Adding them is the approval, so nothing waits for anyone.
+- **Weekly group posts** (older groups that still have a weekly mix): a content library, never-repeat picks, approval on WhatsApp
   (Approve / Swap / Skip — tap buttons with an API v2 token, otherwise a short reply code such as A12), and delivery to the group admin with a "Posted" button.
 - **Share check**: a message expected on set days (e.g. Hitesh sir, Tue/Thu/Sat) is captured
   when it reaches the foundation's number, sent to the group admin the next morning, and escalated
@@ -19,11 +21,23 @@ WhatsApp Manager or WhatsApp Agent role:
 
 | Page | What it does |
 |---|---|
-| Home | Posts waiting for approval, upcoming posts, share checks, recent messages |
-| Approvals | Each week's posts with previews: edit the caption, Approve / Swap / Skip, Approve all |
+| Home | Queued posts, upcoming posts, share checks, recent messages |
+| Queue | Bulk add (drop files, paste links, reorder, captions, start date and time); the queue with Send now / Remove |
 | Inbox | Every WhatsApp conversation, linked to its Donor; reply while the 24-hour window is open |
-| Library | All content with filters; add photos, videos or links; generate content now |
-| Groups & Share Checks | Schedules, automatic-content switch, plan next post, share-check history |
+| Groups & Share Checks | Posting number, where each group posts, its queue, share-check history |
+
+Approvals and Library are still at `/connect/approvals` and `/connect/library`; Approvals shows in the menu
+only while a weekly group has posts waiting.
+
+### How the queue works
+
+- One post a day per group, from the start date, at the group's post time. Days that already have a post
+  are skipped, so a removed day is filled first by the next batch.
+- If any item in a batch is refused (wrong file type, too big), nothing is saved and the rows are marked.
+- A file or link already in the library is posted again rather than refused. Similar-looking photos are
+  allowed, because a person picked them.
+- The first batch for a group switches it off its weekly plan: its weekly mix and automatic content are
+  cleared and weekly posts still waiting for approval are skipped.
 
 It is a Vue 3 app in `frontend/`. `bench build` runs `yarn build` (root `package.json`), which writes
 the assets to `techniti_connect/public/frontend/` and the page to `techniti_connect/www/connect.html`.

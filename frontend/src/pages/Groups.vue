@@ -3,7 +3,7 @@
 		<header class="page-head">
 			<div class="titles">
 				<h1>Groups &amp; Share Checks</h1>
-				<span class="muted">Who approves, who forwards, when it goes out, and where the content comes from.</span>
+				<span class="muted">Where each group's posts go, at what time, and who hears about problems.</span>
 			</div>
 			<a v-if="isManager" class="btn" href="/app/whatsapp-group/new">New group</a>
 		</header>
@@ -60,14 +60,12 @@
 					<span class="chip" :class="g.enabled ? 'green' : 'amber'">{{ g.enabled ? "Active" : "Off" }}</span>
 				</div>
 				<dl class="facts">
-					<dt>Posts</dt><dd>{{ g.post_weekday ? `${g.post_weekday}s, ${g.post_time}` : "—" }}</dd>
-					<dt>Next</dt><dd>{{ g.next_date ? fmtDate(g.next_date) : "—" }}</dd>
-					<dt>Each week</dt><dd>{{ g.slots.length ? g.slots.map((s) => `${s.qty} ${s.type.toLowerCase()}`).join(" · ") : "Share check only" }}</dd>
-					<dt>Unused</dt><dd>{{ g.slots.length ? g.slots.map((s) => `${g.unused[s.type] || 0} ${s.type.toLowerCase()}`).join(" · ") : "—" }}</dd>
-					<dt>Approver</dt><dd>{{ g.approver_name || "—" }} <span class="muted">{{ g.approver_phone || "" }}</span></dd>
+					<dt>Posts</dt><dd>{{ g.slots.length ? `${g.post_weekday}s, ${g.post_time} (weekly)` : `Every day, ${g.post_time}` }}</dd>
+					<dt>Queue</dt><dd>{{ g.queue_count ? `${g.queue_count} post${g.queue_count === 1 ? "" : "s"}, until ${fmtDate(g.queue_until)}` : "Empty" }}</dd>
+					<dt>Told of problems</dt><dd>{{ g.approver_name || "—" }} <span class="muted">{{ g.approver_phone || "" }}</span></dd>
 					<dt>{{ g.posting_method === "Post Directly" ? "Backup" : "Forwards it" }}</dt><dd>{{ g.admin_name || "—" }} <span class="muted">{{ g.admin_phone || "" }}</span></dd>
 				</dl>
-				<div v-if="g.slots.length" class="auto" style="flex-direction: column; align-items: stretch; gap: 6px">
+				<div class="auto" style="flex-direction: column; align-items: stretch; gap: 6px">
 					<label class="small" style="font-weight: 600; display: flex; flex-direction: column; gap: 4px">How it reaches the group
 						<select :value="g.posting_method || 'Forward via Admin'" :disabled="!isManager" class="theme" @change="setMethod(g, $event.target.value)">
 							<option value="Forward via Admin">Admin forwards it</option>
@@ -85,20 +83,8 @@
 						<span v-else-if="isManager" class="xs muted">Link the posting number above to choose a group</span>
 					</template>
 				</div>
-				<div v-if="g.slots.length" class="auto">
-					<span style="display: flex; flex-direction: column; flex-grow: 1">
-						<span class="small" style="font-weight: 600">Create content automatically</span>
-						<select v-if="g.auto_content && isManager" v-model="g.content_theme" @change="setAuto(g, 1)" class="theme" aria-label="Theme">
-							<option>Faith (Mixed)</option><option>Students</option><option>General Motivation</option>
-						</select>
-						<span v-else class="xs muted">{{ g.auto_content ? `Theme: ${g.content_theme}` : "Off: uses content you add" }}</span>
-					</span>
-					<button class="switch" role="switch" :aria-checked="!!g.auto_content" :aria-label="`Create content automatically for ${g.name}`"
-						:class="{ on: g.auto_content }" :disabled="!isManager" @click="setAuto(g, g.auto_content ? 0 : 1)"><span></span></button>
-				</div>
 				<div class="row" style="margin-top: auto">
-					<button v-if="g.slots.length && isManager" class="btn primary grow" :disabled="busy === g.name" @click="plan(g)">
-						{{ busy === g.name ? "Planning…" : "Plan next post" }}</button>
+					<router-link class="btn primary grow" to="/queue" @click="pickQueue(g)">Open queue</router-link>
 					<a class="btn" :href="`/app/whatsapp-group/${encodeURIComponent(g.name)}`">Settings</a>
 				</div>
 			</article>
@@ -138,14 +124,11 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { call, fmtDate, fmtTime, refreshCounts, store, toast } from "../api.js";
-import { useRouter } from "vue-router";
+import { call, fmtDate, fmtTime, store, toast } from "../api.js";
 
-const router = useRouter();
 const isManager = computed(() => store.boot?.is_manager);
 const data = ref({ groups: [], rules: [] });
 const loading = ref(true);
-const busy = ref("");
 
 async function load() {
 	try {
@@ -155,29 +138,8 @@ async function load() {
 	}
 	loading.value = false;
 }
-async function setAuto(g, on) {
-	try {
-		g.auto_content = await call("set_auto", { group: g.name, enabled: on, theme: g.content_theme }, { post: true });
-		toast(on ? "Automatic content on" : "Automatic content off");
-	} catch (e) {
-		toast(e.message, "err");
-	}
-}
-async function plan(g) {
-	busy.value = g.name;
-	try {
-		const posts = await call("plan_now", { group: g.name }, { post: true });
-		if (posts && posts.length) {
-			toast(`${posts.length} post(s) proposed`);
-			refreshCounts();
-			router.push("/approvals");
-		} else {
-			toast("Already planned for the next date, or its time has passed.");
-		}
-	} catch (e) {
-		toast(e.message, "err");
-	}
-	busy.value = "";
+function pickQueue(g) {
+	try { localStorage.setItem("tc-queue-group", g.name); } catch (e) { /* optional */ }
 }
 async function markShared(c) {
 	try {
