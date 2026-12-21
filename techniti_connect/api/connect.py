@@ -187,20 +187,22 @@ def queue(group):
 	doc = frappe.get_doc("WhatsApp Group", group)
 	posts = frappe.get_all("Group Post", filters={"whatsapp_group": group, "post_date": [">=", add_days(nowdate(), -7)],
 						   "status": ["!=", "Skipped"]}, order_by="post_date asc, name asc", limit_page_length=500,
-						   fields=["name", "post_date", "content_type", "content", "caption", "status", "error", "posted_on"])
+						   fields=["name", "post_date", "post_time", "content_type", "content", "caption", "status", "error", "posted_on"])
 	contents = _contents([p.content for p in posts if p.content])
+	group_time = _hhmm(doc.post_time or "08:00:00")
 	return {
-		"group": {"name": doc.name, "post_time": _hhmm(doc.post_time or "08:00:00"), "posting_method": doc.posting_method,
+		"group": {"name": doc.name, "post_time": group_time, "posting_method": doc.posting_method,
 				  "target": doc.group_chat_name or doc.group_chat_id, "admin_name": doc.admin_name, "weekly": bool(doc.slots)},
 		"next_start": str(group_logic.next_start(doc)), "max_per_day": group_logic.MAX_PER_DAY,
-		"posts": [{**p, "post_date": str(p.post_date), "content_doc": contents.get(p.content)} for p in posts],
+		"posts": [{**p, "post_date": str(p.post_date), "post_time": _hhmm(p.post_time) or group_time,
+				   "content_doc": contents.get(p.content)} for p in posts],
 	}
 
 
 @frappe.whitelist(methods=["POST"])
-def queue_add(group, items, start_date=None, post_time=None, per_day=1):
-	"""Bulk add. items: [{file | link, caption, title}] in posting order, per_day a day from start_date.
-	Adding them approves them."""
+def queue_add(group, items, start_date=None, post_time=None, per_day=1, gap_minutes=0):
+	"""Bulk add. items: [{file | link, caption, title}] in posting order, per_day a day from start_date,
+	gap_minutes apart. Adding them approves them."""
 	_guard()
 	if not frappe.has_permission("Group Post", "create"):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
@@ -209,7 +211,8 @@ def queue_add(group, items, start_date=None, post_time=None, per_day=1):
 		frappe.throw(_("Add up to 100 posts at a time"))
 	if post_time and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", post_time):
 		frappe.throw(_("Post time must look like 08:00"))
-	return group_logic.add_to_queue(group, items, start=start_date, post_time=post_time, per_day=frappe.utils.cint(per_day) or 1)
+	return group_logic.add_to_queue(group, items, start=start_date, post_time=post_time,
+								   per_day=frappe.utils.cint(per_day) or 1, gap_minutes=frappe.utils.cint(gap_minutes))
 
 
 # --------------------------------------------------------------------------- library
