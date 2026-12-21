@@ -44,17 +44,23 @@
 						<label class="field" style="flex-direction: row; align-items: center; gap: 8px">Posts a day
 							<input id="q-per-day" type="number" v-model.number="perDay" min="1" :max="q.max_per_day" class="inp" style="width: 70px">
 						</label>
-						<label class="field" style="flex-direction: row; align-items: center; gap: 8px">Time
+						<label class="field" style="flex-direction: row; align-items: center; gap: 8px">{{ perDayN > 1 ? "First post at" : "Time" }}
 							<input id="q-time" type="time" v-model="postTime" class="inp">
+						</label>
+						<label v-if="perDayN > 1" class="field" style="flex-direction: row; align-items: center; gap: 8px">Then every
+							<select id="q-gap" v-model.number="gap" class="inp" style="width: auto">
+								<option v-for="g in GAPS" :key="g.m" :value="g.m">{{ g.t }}</option>
+							</select>
 						</label>
 						<span class="small muted grow">{{ drafts.length }} post{{ drafts.length === 1 ? "" : "s" }} · {{ fmtDate(draftDates[0]) }} to {{ fmtDate(draftDates[draftDates.length - 1]) }}</span>
 						<button class="btn" :disabled="saving" @click="drafts = []">Clear</button>
 					</div>
-					<p v-if="startsNow" class="small where warn">Today's {{ postTime }} has passed, so today's posts go out within a few minutes of adding them.</p>
+					<p v-if="pastMidnight" class="small where warn">The last post of the day would be after midnight. Start earlier, post fewer a day or pick a shorter gap.</p>
+					<p v-if="startsNow" class="small where warn">{{ postTime }} has already passed today, so today's posts with a time already gone go out within about 10 minutes of adding them.</p>
 					<p v-if="alreadyOnStart" class="small muted">{{ alreadyOnStart }} post{{ alreadyOnStart === 1 ? " is" : "s are" }} already queued for {{ fmtDate(startDate) }}; these are added alongside.</p>
 					<ol class="rows">
 						<li v-for="(d, i) in drafts" :key="d.key" class="r" :class="{ bad: d.error }">
-							<span class="date"><b>{{ fmtDate(draftDates[i], { weekday: "short" }) }}</b><span>{{ fmtDate(draftDates[i], { day: "numeric", month: "short" }) }}</span></span>
+							<span class="date"><b>{{ fmtDate(draftDates[i], { weekday: "short" }) }}</b><span>{{ fmtDate(draftDates[i], { day: "numeric", month: "short" }) }}</span><span class="xs muted">{{ draftTimes[i] }}</span></span>
 							<span class="thumb">
 								<img v-if="d.kind === 'Photo'" :src="d.preview" alt="">
 								<video v-else-if="d.kind === 'Video' && d.preview" :src="d.preview" muted preload="metadata"></video>
@@ -75,7 +81,7 @@
 					</ol>
 					<div class="row" style="justify-content: flex-end">
 						<span v-if="saving" class="small muted">{{ progress }}</span>
-						<button class="btn primary" :disabled="saving || tooBig" @click="save">
+						<button class="btn primary" :disabled="saving || tooBig || pastMidnight" @click="save">
 							{{ saving ? "Adding…" : `Add ${drafts.length} post${drafts.length === 1 ? "" : "s"} to the queue` }}</button>
 					</div>
 				</template>
@@ -89,7 +95,7 @@
 				<div v-if="!upcoming.length" class="empty" style="margin: 16px">Add posts above and they appear here by date.</div>
 				<ol v-else class="rows list">
 					<li v-for="p in upcoming" :key="p.name" class="r">
-						<span class="date"><b>{{ fmtDate(p.post_date, { weekday: "short" }) }}</b><span>{{ fmtDate(p.post_date, { day: "numeric", month: "short" }) }}</span></span>
+						<span class="date"><b>{{ fmtDate(p.post_date, { weekday: "short" }) }}</b><span>{{ fmtDate(p.post_date, { day: "numeric", month: "short" }) }}</span><span class="xs muted">{{ p.post_time }}</span></span>
 						<span class="thumb"><PostThumb :c="p.content_doc" /></span>
 						<span class="body">
 							<span class="small name">{{ p.content_doc?.title || p.content_type }}</span>
@@ -136,6 +142,9 @@ const drafts = ref([]);
 const linkText = ref("");
 const startDate = ref("");
 const perDay = ref(1);
+const GAPS = [{ m: 0, t: "all at once" }, { m: 15, t: "15 minutes" }, { m: 30, t: "30 minutes" }, { m: 60, t: "1 hour" },
+	{ m: 120, t: "2 hours" }, { m: 180, t: "3 hours" }, { m: 240, t: "4 hours" }];
+const gap = ref(60);
 const postTime = ref("");
 const dragOver = ref(false);
 const saving = ref(false);
@@ -160,6 +169,15 @@ const draftDates = computed(() => {
 		return iso(day);
 	});
 });
+// first post at the chosen time, the rest of the day `gap` minutes apart (same as the server)
+const gapN = computed(() => (perDayN.value > 1 ? gap.value : 0));
+const startMin = computed(() => { const [h, m] = (postTime.value || "08:00").split(":").map(Number); return h * 60 + m; });
+const draftTimes = computed(() => drafts.value.map((_, i) => {
+	const t = startMin.value + gapN.value * (i % perDayN.value);
+	return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+}));
+const pastMidnight = computed(() => drafts.value.length > 0
+	&& startMin.value + gapN.value * (Math.min(perDayN.value, drafts.value.length) - 1) >= 24 * 60);
 const startsNow = computed(() => drafts.value.length && startDate.value === todayStr && postTime.value
 	&& postTime.value <= new Date().toTimeString().slice(0, 5));
 const alreadyOnStart = computed(() => (q.value?.posts || []).filter((p) => p.post_date === startDate.value
@@ -214,7 +232,7 @@ async function save() {
 		drafts.value.forEach((d) => (d.error = ""));
 		const items = drafts.value.map((d) => ({ file: d.url || null, link: d.link || null, caption: d.caption, title: d.name }));
 		const r = await call("queue_add", { group: groupName.value, items, start_date: startDate.value, post_time: postTime.value,
-			per_day: perDayN.value }, { post: true });
+			per_day: perDayN.value, gap_minutes: gapN.value }, { post: true });
 		if (r.errors) {
 			r.errors.forEach((e) => (drafts.value[e.row].error = e.error));
 			toast(`Nothing was added: fix or remove the ${r.errors.length} marked row${r.errors.length === 1 ? "" : "s"}`, "err");
