@@ -3,7 +3,7 @@
 		<header class="page-head">
 			<div class="titles">
 				<h1>Queue</h1>
-				<span class="muted">Drop a month of photos, videos and links. They go out one a day, in this order. Adding them is the approval.</span>
+				<span class="muted">Drop a month of photos, videos and links. They go out in this order from the start date, as many a day as you choose. Adding them is the approval.</span>
 			</div>
 			<label class="field" style="flex-direction: row; align-items: center; gap: 8px">Group
 				<select id="q-group" v-model="groupName" @change="load" style="width: auto">
@@ -41,12 +41,17 @@
 						<label class="field" style="flex-direction: row; align-items: center; gap: 8px">Start on
 							<input id="q-start" type="date" v-model="startDate" :min="todayStr" class="inp">
 						</label>
+						<label class="field" style="flex-direction: row; align-items: center; gap: 8px">Posts a day
+							<input id="q-per-day" type="number" v-model.number="perDay" min="1" :max="q.max_per_day" class="inp" style="width: 70px">
+						</label>
 						<label class="field" style="flex-direction: row; align-items: center; gap: 8px">Time
 							<input id="q-time" type="time" v-model="postTime" class="inp">
 						</label>
 						<span class="small muted grow">{{ drafts.length }} post{{ drafts.length === 1 ? "" : "s" }} · {{ fmtDate(draftDates[0]) }} to {{ fmtDate(draftDates[draftDates.length - 1]) }}</span>
 						<button class="btn" :disabled="saving" @click="drafts = []">Clear</button>
 					</div>
+					<p v-if="startsNow" class="small where warn">Today's {{ postTime }} has passed, so today's posts go out within a few minutes of adding them.</p>
+					<p v-if="alreadyOnStart" class="small muted">{{ alreadyOnStart }} post{{ alreadyOnStart === 1 ? " is" : "s are" }} already queued for {{ fmtDate(startDate) }}; these are added alongside.</p>
 					<ol class="rows">
 						<li v-for="(d, i) in drafts" :key="d.key" class="r" :class="{ bad: d.error }">
 							<span class="date"><b>{{ fmtDate(draftDates[i], { weekday: "short" }) }}</b><span>{{ fmtDate(draftDates[i], { day: "numeric", month: "short" }) }}</span></span>
@@ -81,7 +86,7 @@
 					<h2>Coming up</h2>
 					<span class="small muted">{{ upcoming.length ? `${upcoming.length} queued, until ${fmtDate(upcoming[upcoming.length - 1].post_date)}` : "Nothing queued" }}</span>
 				</div>
-				<div v-if="!upcoming.length" class="empty" style="margin: 16px">Add posts above and they appear here, one per day.</div>
+				<div v-if="!upcoming.length" class="empty" style="margin: 16px">Add posts above and they appear here by date.</div>
 				<ol v-else class="rows list">
 					<li v-for="p in upcoming" :key="p.name" class="r">
 						<span class="date"><b>{{ fmtDate(p.post_date, { weekday: "short" }) }}</b><span>{{ fmtDate(p.post_date, { day: "numeric", month: "short" }) }}</span></span>
@@ -130,6 +135,7 @@ const loading = ref(true);
 const drafts = ref([]);
 const linkText = ref("");
 const startDate = ref("");
+const perDay = ref(1);
 const postTime = ref("");
 const dragOver = ref(false);
 const saving = ref(false);
@@ -144,24 +150,26 @@ const upcoming = computed(() => (q.value?.posts || []).filter((p) => p.post_date
 const recent = computed(() => (q.value?.posts || []).filter((p) => !upcoming.value.includes(p)).reverse());
 const tooBig = computed(() => drafts.value.some((d) => d.error && !d.url));
 
-// one post a day from the start date, skipping dates that already have one
+// `perDay` posts a day from the start date; the server works out the same dates
+const perDayN = computed(() => Math.min(Math.max(Math.floor(perDay.value) || 1, 1), q.value?.max_per_day || 10));
 const draftDates = computed(() => {
-	const taken = new Set((q.value?.posts || []).filter((p) => ["Approved", "Sent to Admin", "Posted"].includes(p.status)).map((p) => p.post_date));
-	const out = [];
-	const day = new Date(`${startDate.value || q.value?.next_free || todayStr}T00:00:00Z`);
-	while (out.length < drafts.value.length) {
-		const s = iso(day);
-		if (!taken.has(s)) out.push(s);
-		day.setUTCDate(day.getUTCDate() + 1);
-	}
-	return out;
+	const start = new Date(`${startDate.value || q.value?.next_start || todayStr}T00:00:00Z`);
+	return drafts.value.map((_, i) => {
+		const day = new Date(start);
+		day.setUTCDate(day.getUTCDate() + Math.floor(i / perDayN.value));
+		return iso(day);
+	});
 });
+const startsNow = computed(() => drafts.value.length && startDate.value === todayStr && postTime.value
+	&& postTime.value <= new Date().toTimeString().slice(0, 5));
+const alreadyOnStart = computed(() => (q.value?.posts || []).filter((p) => p.post_date === startDate.value
+	&& ["Approved", "Sent to Admin", "Posted"].includes(p.status)).length);
 
 async function load() {
 	loading.value = true;
 	try {
 		q.value = await call("queue", { group: groupName.value });
-		startDate.value = q.value.next_free;
+		startDate.value = q.value.next_start;
 		postTime.value = q.value.group.post_time;
 		try { localStorage.setItem("tc-queue-group", groupName.value); } catch (e) { /* optional */ }
 	} catch (e) {
@@ -205,12 +213,13 @@ async function save() {
 		progress.value = "Adding to the queue…";
 		drafts.value.forEach((d) => (d.error = ""));
 		const items = drafts.value.map((d) => ({ file: d.url || null, link: d.link || null, caption: d.caption, title: d.name }));
-		const r = await call("queue_add", { group: groupName.value, items, start_date: startDate.value, post_time: postTime.value }, { post: true });
+		const r = await call("queue_add", { group: groupName.value, items, start_date: startDate.value, post_time: postTime.value,
+			per_day: perDayN.value }, { post: true });
 		if (r.errors) {
 			r.errors.forEach((e) => (drafts.value[e.row].error = e.error));
 			toast(`Nothing was added: fix or remove the ${r.errors.length} marked row${r.errors.length === 1 ? "" : "s"}`, "err");
 		} else {
-			toast(`${r.created} posts queued, ${fmtDate(r.first)} to ${fmtDate(r.last)}`);
+			toast(`${r.created} posts queued, ${fmtDate(r.first)} to ${fmtDate(r.last)}` + (r.due_now ? ". Today's go out within a few minutes" : ""));
 			drafts.value = [];
 			refreshCounts();
 			await load();
@@ -234,7 +243,7 @@ async function remove(p) {
 	busy.value = p.name;
 	try {
 		await call("decide", { post_name: p.name, action: "skip" }, { post: true });
-		toast(`Removed ${fmtDate(p.post_date)}. The next posts you add fill that day first.`);
+		toast(`Removed the ${fmtDate(p.post_date)} post`);
 		await load();
 	} catch (e) {
 		toast(e.message, "err");

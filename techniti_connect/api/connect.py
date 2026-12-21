@@ -182,7 +182,7 @@ def plan_now(group):
 
 @frappe.whitelist()
 def queue(group):
-	"""A group's posts from a week ago onwards, and the first free date for new ones."""
+	"""A group's posts from a week ago onwards, and where a new batch starts by default."""
 	_guard()
 	doc = frappe.get_doc("WhatsApp Group", group)
 	posts = frappe.get_all("Group Post", filters={"whatsapp_group": group, "post_date": [">=", add_days(nowdate(), -7)],
@@ -192,14 +192,15 @@ def queue(group):
 	return {
 		"group": {"name": doc.name, "post_time": _hhmm(doc.post_time or "08:00:00"), "posting_method": doc.posting_method,
 				  "target": doc.group_chat_name or doc.group_chat_id, "admin_name": doc.admin_name, "weekly": bool(doc.slots)},
-		"next_free": str(group_logic.free_dates(doc, 1)[0]),
+		"next_start": str(group_logic.next_start(doc)), "max_per_day": group_logic.MAX_PER_DAY,
 		"posts": [{**p, "post_date": str(p.post_date), "content_doc": contents.get(p.content)} for p in posts],
 	}
 
 
 @frappe.whitelist(methods=["POST"])
-def queue_add(group, items, start_date=None, post_time=None):
-	"""Bulk add. items: [{file | link, caption, title}] in posting order. Adding them approves them."""
+def queue_add(group, items, start_date=None, post_time=None, per_day=1):
+	"""Bulk add. items: [{file | link, caption, title}] in posting order, per_day a day from start_date.
+	Adding them approves them."""
 	_guard()
 	if not frappe.has_permission("Group Post", "create"):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
@@ -208,7 +209,7 @@ def queue_add(group, items, start_date=None, post_time=None):
 		frappe.throw(_("Add up to 100 posts at a time"))
 	if post_time and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", post_time):
 		frappe.throw(_("Post time must look like 08:00"))
-	return group_logic.add_to_queue(group, items, start=start_date, post_time=post_time)
+	return group_logic.add_to_queue(group, items, start=start_date, post_time=post_time, per_day=frappe.utils.cint(per_day) or 1)
 
 
 # --------------------------------------------------------------------------- library

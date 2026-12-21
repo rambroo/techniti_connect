@@ -1,4 +1,4 @@
-"""WhatsApp group posts. Queue: bulk-added items go out one a day, already approved.
+"""WhatsApp group posts. Queue: bulk-added items go out from a chosen date, one or more a day, already approved.
 Weekly (older groups with a weekly mix): plan -> approve -> post -> Posted.
 
 WhatsApp's official API cannot post into an existing group. Each group either has the approved post
@@ -433,36 +433,38 @@ QUEUED_STATUSES = ("Approved", "Sent to Admin", "Posted")
 LINK_REEL_HINTS = ("/shorts/", "/reel", "instagram.com")
 
 
-def queue_start(group):
-	"""Today if today's post time is still ahead, otherwise tomorrow."""
+MAX_PER_DAY = 10
+
+
+def next_start(group):
+	"""Where a new batch starts by default: the day after the last queued post, else today
+	(tomorrow if today's post time has passed)."""
 	today = getdate(nowdate())
-	return today if post_datetime(group, today) > now_datetime() else today + datetime.timedelta(days=1)
+	first = today if post_datetime(group, today) > now_datetime() else today + datetime.timedelta(days=1)
+	last = frappe.get_all("Group Post", pluck="post_date", order_by="post_date desc", limit=1, filters={
+		"whatsapp_group": group.name, "status": ["in", QUEUED_STATUSES], "post_date": [">=", today]})
+	return max(first, getdate(last[0]) + datetime.timedelta(days=1)) if last else first
 
 
-def free_dates(group, count, start=None):
-	"""The next `count` dates from `start` that have nothing queued or posted yet: one post a day."""
-	day = queue_start(group)
-	if start and getdate(start) > day:
-		day = getdate(start)
-	taken = {str(d) for d in frappe.get_all("Group Post", pluck="post_date", filters={
-		"whatsapp_group": group.name, "status": ["in", QUEUED_STATUSES], "post_date": [">=", day]})}
-	out = []
-	while len(out) < count:
-		if str(day) not in taken:
-			out.append(day)
-		day += datetime.timedelta(days=1)
-	return out
+def queue_dates(group, count, start=None, per_day=1):
+	"""Dates for `count` new posts: `per_day` a day from `start`. Posts already queued on those days stay;
+	the new ones are added alongside them. A start of today after the post time goes out at the next run."""
+	day = getdate(start) if start else next_start(group)
+	if day < getdate(nowdate()):
+		frappe.throw(_("The start date cannot be in the past"))
+	per_day = min(max(int(per_day or 1), 1), MAX_PER_DAY)
+	return [day + datetime.timedelta(days=i // per_day) for i in range(count)]
 
 
-def add_to_queue(group_name, items, start=None, post_time=None):
-	"""Bulk add: every item becomes a library item plus an approved post, one a day from `start`.
+def add_to_queue(group_name, items, start=None, post_time=None, per_day=1):
+	"""Bulk add: every item becomes a library item plus an approved post, `per_day` a day from `start`.
 	Adding it is the approval. If any item is refused, nothing is saved and every problem is listed."""
 	group = frappe.get_doc("WhatsApp Group", group_name)
 	if not items:
 		frappe.throw(_("Add at least one photo, video or link"))
 	if post_time:
 		group.post_time = post_time
-	dates = free_dates(group, len(items), start)
+	dates = queue_dates(group, len(items), start, per_day)
 	frappe.db.savepoint("tc_queue")
 	errors = []
 	for i, (item, day) in enumerate(zip(items, dates)):
@@ -481,7 +483,8 @@ def add_to_queue(group_name, items, start=None, post_time=None):
 		frappe.db.rollback(save_point="tc_queue")
 		return {"errors": errors}
 	_to_queue_mode(group)
-	return {"created": len(dates), "first": str(dates[0]), "last": str(dates[-1])}
+	return {"created": len(dates), "first": str(dates[0]), "last": str(dates[-1]),
+			"due_now": post_datetime(group, dates[0]) <= now_datetime()}
 
 
 def _queue_content(group, item):
