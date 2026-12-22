@@ -40,7 +40,7 @@
 						<button class="btn sm" :disabled="posterBusy" @click="posterUnlink">Unlink</button>
 					</div>
 					<span class="xs muted">In {{ poster.group_count }} group{{ poster.group_count === 1 ? "" : "s" }}<template v-if="poster.last_checked"> · last connected {{ stamp(poster.last_checked) }}</template></span>
-					<span v-if="poster.last_error" class="xs" style="color: var(--amber)">Last problem: {{ poster.last_error }}</span>
+					<span v-if="poster.last_error" class="xs" style="color: var(--amber)">Linked, but the last connection failed: {{ poster.last_error }}</span>
 				</template>
 				<div v-else class="row">
 					<button class="btn primary" :disabled="posterBusy" @click="posterLink">Link number</button>
