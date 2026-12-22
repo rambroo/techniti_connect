@@ -308,7 +308,7 @@ def send_to_admin(post_name):
 	outbox.send(group.admin_phone, "buttons", contact_name=group.admin_name, reference=ref,
 				text=f"Once you have posted it in {group.name}, confirm here.", buttons=[[f"gp:posted:{post.name}", "Posted"]])
 	post.db_set({"status": "Sent to Admin" if sent.status in ("Sent", "Held") else "Failed",
-				 "sent_to_admin_on": now_datetime(), "error": sent.error})
+				 "sent_to_admin_on": now_datetime(), "error": sent.error or post.error})
 
 
 def post_direct(post_names):
@@ -345,6 +345,7 @@ def post_direct(post_names):
 			continue
 		failed.append(f"{post.content_type}: {problem}")
 		if group.admin_phone:
+			post.db_set("error", f"Not posted directly: {problem}"[:500])
 			send_to_admin(post.name)
 		else:
 			post.db_set({"status": "Failed", "error": problem[:500]})

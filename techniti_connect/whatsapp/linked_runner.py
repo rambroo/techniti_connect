@@ -103,6 +103,7 @@ def main():
 
 	from neonize.client import NewClient
 	from neonize.events import (
+		ClientOutdatedEv,
 		ConnectedEv,
 		ConnectFailureEv,
 		HistorySyncEv,
@@ -181,6 +182,9 @@ def main():
 	client.event(StreamErrorEv)(lambda _c, e: log.warning("stream error from WhatsApp: code %s", e.Code))
 	client.event(TemporaryBanEv)(lambda _c, e: stop_with("banned", f"WhatsApp temporarily banned the number ({e.Code}, {e.Expire} s)"))
 	client.event(ConnectFailureEv)(on_failure)
+	# WhatsApp turns away library versions it no longer supports (405); the link itself is still fine
+	client.event(ClientOutdatedEv)(lambda _c, _e: stop_with(
+		"refused", "WhatsApp refused the connection: the app's WhatsApp library is outdated (405). Update techniti_connect."))
 	client.event.qr(on_qr)
 
 	worker = threading.Thread(target=client.connect, daemon=True)

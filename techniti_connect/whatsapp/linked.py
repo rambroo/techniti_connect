@@ -108,6 +108,8 @@ def _run(command, timeout, payload=None, on_event=None):
 			if on_event:
 				on_event(event)
 		if proc.poll() is None:
+			if is_linked():
+				_save(last_error="The WhatsApp task took too long and was stopped")
 			raise LinkedError("The WhatsApp task took too long and was stopped", "timeout")
 		error = next((e for e in events if e.get("event") == "error"), None)
 		if error or proc.returncode:
@@ -120,6 +122,9 @@ def _run(command, timeout, payload=None, on_event=None):
 								 message=f"{message}\n\nWhatsApp library log (last lines):\n{err.read()[-12000:]}")
 			if kind == "not_linked":
 				_mark_unlinked(message)
+			elif is_linked():
+				# still linked, but this connection failed: show it in /connect > Groups until one succeeds
+				_save(last_error=message[:500])
 			raise LinkedError(message, kind)
 		return events
 	finally:
@@ -204,9 +209,8 @@ def check_job():
 	try:
 		events = _run("check", CONNECT_TIMEOUT)
 		_save(last_checked=now_datetime(), last_error=None, groups_json=_groups_json(events))
-	except LinkedError as e:
-		if is_linked():
-			_save(last_checked=now_datetime(), last_error=str(e)[:500])
+	except LinkedError:
+		pass  # _run saved the problem; last_checked stays the last time it connected
 
 
 def daily_check():
